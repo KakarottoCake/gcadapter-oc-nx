@@ -1,0 +1,74 @@
+name: Compatibility / "it works" report
+description: Tell us it works (or which firmware it doesn't patch). Builds the compatibility list.
+title: "[compat] HOS <version>: <works / unsupported>"
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Positive reports are just as valuable as bug reports — they tell everyone
+        which firmware versions are known-good. Thank you.
+
+  - type: input
+    id: hos-version
+    attributes:
+      label: Horizon (HOS) firmware version
+      placeholder: "20.1.5"
+    validations:
+      required: true
+
+  - type: input
+    id: ams-version
+    attributes:
+      label: Atmosphère version
+      placeholder: "1.9.1"
+    validations:
+      required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: v0.1.0-alpha
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Result
+      options:
+        - Works — overlay shows "applied"
+        - Overlay shows "unsupported firmware (pattern not found)"
+        - Overlay shows something else (describe below)
+        - Console misbehaved (please use the Bug report template instead)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: rate
+    attributes:
+      label: Rate you ran at
+      options: ["1000 Hz", "500 Hz", "250 Hz", "125 Hz"]
+    validations:
+      required: true
+
+  - type: textarea
+    id: feel
+    attributes:
+      label: Did you notice a difference? (optional)
+      description: >
+        Be honest and specific. Remember the expected effect is smoother/more
+        consistent inputs, not obviously "faster". "No difference" is a valid,
+        useful answer. If you measured anything, include numbers.
+    validations:
+      required: false
+
+  - type: input
+    id: probe-rate
+    attributes:
+      label: gcprobe measured rate (optional)
+      description: If you ran gcprobe, the effective Hz it reported.
+      placeholder: "~990 Hz"
+    validations:
+      required: false

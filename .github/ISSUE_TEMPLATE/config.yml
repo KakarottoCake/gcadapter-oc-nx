@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or discussion
+    url: https://github.com/KakarottoCake/gcadapter-oc-nx/discussions
+    about: >
+      General questions, "does this help me?", hardware-measurement talk, and
+      ideas belong in Discussions, not Issues. Read docs/does-it-help.md first —
+      it answers the most common question (what the benefit actually is).
+  - name: Read this before reporting
+    url: https://github.com/KakarottoCake/gcadapter-oc-nx/blob/main/CONTRIBUTING.md
+    about: How to file a report we can actually act on (which logs to attach).

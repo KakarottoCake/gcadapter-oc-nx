@@ -1,0 +1,30 @@
+# Build output (release binaries are attached to GitHub Releases, not committed)
+/dist/
+**/build/
+*.elf
+*.nso
+*.nacp
+*.npdm
+*.map
+*.o
+*.d
+
+# Local tooling / secrets — never commit firmware or keys
+*.nca
+*.kip
+*.keys
+prod.keys
+usb.bin
+hid.bin
+*.asm
+/scratchpad/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Agent/session metadata
+.claude/
+PLAN.md.bak

@@ -1,0 +1,133 @@
+name: Bug report
+description: Something doesn't work. Please fill in every field — remote diagnosis depends on it.
+title: "[bug] "
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This plugin is pre-release and unverified on hardware — reports are exactly what it needs.**
+        A report without logs is very hard to act on and may be closed asking for them.
+        Please attach the files rather than pasting screenshots of them.
+
+  - type: checkboxes
+    id: prereqs
+    attributes:
+      label: Before you start
+      options:
+        - label: I am using the **official** Nintendo/Wii U GameCube adapter (model WUP-028, USB ID `057e:0337`), not a Mayflash/third-party one.
+          required: true
+        - label: My Switch already runs Atmosphère and other homebrew works.
+          required: true
+        - label: I searched existing issues and this isn't a duplicate.
+          required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: The release tag you installed (e.g. v0.1.0-alpha).
+      placeholder: v0.1.0-alpha
+    validations:
+      required: true
+
+  - type: input
+    id: hos-version
+    attributes:
+      label: Horizon (HOS) firmware version
+      description: Settings → System → shows this (e.g. 18.1.0, 20.1.5).
+      placeholder: "20.1.5"
+    validations:
+      required: true
+
+  - type: input
+    id: ams-version
+    attributes:
+      label: Atmosphère version
+      placeholder: "1.9.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: console
+    attributes:
+      label: Console model
+      options:
+        - Switch (original / "erista")
+        - Switch (Mariko / v2 / OLED / Lite)
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: connection
+    attributes:
+      label: How is the adapter connected?
+      options:
+        - Docked
+        - Handheld via USB-C hub/adapter
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: status-lines
+    attributes:
+      label: Overlay Status lines
+      description: Open the overlay → GC Adapter OC and copy the three Status values.
+      placeholder: |
+        Patch: <e.g. applied / unsupported firmware / could not attach to usb>
+        Adapter: <connected / not detected>
+        Active rate: <e.g. 1000 Hz / ->
+    validations:
+      required: true
+
+  - type: textarea
+    id: gcprobe-log
+    attributes:
+      label: gcprobe.log
+      description: >
+        Run "GC Adapter Probe" from the Homebrew Menu, then paste the contents of
+        /switch/gcprobe.log (or attach the file). This is the single most useful thing.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: sys-log
+    attributes:
+      label: sysmodule log
+      description: >
+        Set logging=1 in /config/sys-gcoc/config.ini, reboot, reproduce, then paste
+        /config/sys-gcoc/log.txt (or attach it).
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What did you do, and what happened?
+      description: Steps, expected result, actual result. Note if controllers stopped working in games.
+      placeholder: |
+        1. Installed the zip, rebooted.
+        2. Plugged in the adapter, opened <game>.
+        3. Expected: controllers work with lower jitter.
+        4. Actual: <what really happened>
+    validations:
+      required: true
+
+  - type: dropdown
+    id: other-usb
+    attributes:
+      label: Other USB devices in use?
+      description: The current patch affects all slow USB endpoints, so USB audio etc. matters.
+      multiple: true
+      options:
+        - USB audio / headset
+        - Other USB controllers
+        - USB storage
+        - USB LAN adapter
+        - None
+    validations:
+      required: false
