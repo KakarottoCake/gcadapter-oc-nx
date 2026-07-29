@@ -1,14 +1,25 @@
 # Reverse engineering notes
 
-Static analysis of Horizon's `usb` and `hid` sysmodules to find where a USB
-endpoint's polling interval is decided. Everything here was derived from a
-firmware dump with the tools in `tools/`; **none of it has been run on hardware
-yet.**
+> **Hardware result (FW 22.1.0): the patch works, the overclock does not.** The
+> sysmodule attaches to `usb`, locates the site below, writes the 1000 Hz clamp,
+> and verifies it — the patched address' offset (`0x30c0c`) matched this document's
+> independent RE of 22.1.0 exactly. But once the adapter re-enumerates at the
+> faster rate, **Horizon's USB/HID stack drops it** (no inputs; gone from Settings
+> → Controllers) until a full power-cycle. The adapter runs at 1000 Hz fine on
+> Linux and the xHCI interval encoding here is correct, so the failure is Horizon
+> not sustaining the faster endpoint — not the patch and not the adapter. The
+> project is shelved as a negative result; everything below stands as the RE record.
 
-Firmware examined (two versions, four majors apart, to test pattern stability):
+Static analysis of Horizon's `usb` and `hid` sysmodules to find where a USB
+endpoint's polling interval is decided. Everything below was derived from a
+firmware dump with the tools in `tools/`.
+
+Firmware examined (pattern stability across majors — signature is byte-identical
+on all three):
 
 | set | SDK |
 |---|---|
+| 22.1.0 | `22.2.0.0` |
 | 20.5.4 | `20.5.4.0` |
 | 16.0.3 | `16.2.0.0` |
 

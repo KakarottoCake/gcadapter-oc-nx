@@ -1,5 +1,12 @@
 # Does overclocking the adapter actually help on Switch?
 
+> **Moot in practice (FW 22.1.0 hardware result): you can't overclock it at all.**
+> Raising the rate makes Horizon drop the adapter until a full power-cycle (see the
+> README and `patches.md`). So the "does it help" question below never gets a real
+> test on Switch. It's kept because the *reasoning* — why the benefit would have
+> been jitter, not latency, and why that benefit is unmeasurable on-console anyway —
+> is the honest context for why this wasn't worth forcing through.
+
 You asked for measured facts instead of my reading of a disassembly. Here they
 are. There are two versions of this document's conclusion because I got it half
 wrong the first time and corrected it after looking at the Lossless Adapter, as

@@ -33,13 +33,17 @@ $cfgdir = Join-Path $pkg 'config\sys-gcoc'
 New-Item -ItemType Directory -Force $cfgdir | Out-Null
 @"
 ; gcadapter-oc-nx configuration
+;
+; WARNING: overclocking does NOT work on Switch. On real hardware, raising the
+; rate makes Horizon drop the adapter entirely (no inputs; gone from Settings ->
+; Controllers) until you disable this and FULLY power-cycle the console. See the
+; README. This ships DISABLED for that reason - enabling it is an experiment.
+;
 ; rate: 1000 | 500 | 250 | 125   (see docs/patches.md)
-; On Switch the benefit is reduced input JITTER, not lower average latency
-; - see docs/does-it-help.md. 1000 is recommended.
 [general]
-enabled=1
-rate=1000
-apply_on_boot=1
+enabled=0
+rate=125
+apply_on_boot=0
 logging=0
 "@ | Set-Content -Path (Join-Path $cfgdir 'config.ini') -Encoding ASCII
 
