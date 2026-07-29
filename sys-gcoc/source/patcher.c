@@ -64,6 +64,45 @@ static bool scan_region(Handle debug, u64 base, u64 size, u8 *buf,
     return false; // not in this region
 }
 
+// Attach to the usb sysmodule without going through pm. The pm:dmnt path
+// (pmdmntGetProcessId) proved fragile across firmware: libnx's per-version command
+// IDs and response parsing can hand back a process id the kernel then rejects with
+// InvalidProcessId. Instead, enumerate process ids straight from the kernel - those
+// are always valid - attach to each, read its CreateProcess debug event to learn
+// the program id, and keep the handle only for usb. Requires svcGetProcessList
+// (0x65) and svcGetDebugEvent (0x63), both granted in the npdm.
+static Result attach_usb(Handle *out_debug) {
+    *out_debug = INVALID_HANDLE;
+
+    static u64 pids[0x60];
+    s32 num = 0;
+    Result rc = svcGetProcessList(&num, pids, (s32)(sizeof(pids) / sizeof(pids[0])));
+    if (R_FAILED(rc)) { gcoc_log("svcGetProcessList failed: 0x%x", rc); return rc; }
+
+    for (s32 i = 0; i < num; i++) {
+        Handle d = INVALID_HANDLE;
+        // Debugging our own process (and a few protected ones) fails; just skip.
+        if (R_FAILED(svcDebugActiveProcess(&d, pids[i]))) continue;
+
+        // The first debug event after attaching is always CreateProcess, which
+        // carries the program id.
+        DebugEventInfo ev;
+        bool is_usb = R_SUCCEEDED(svcGetDebugEvent(&ev, d)) &&
+                      ev.type == DebugEventType_CreateProcess &&
+                      ev.info.create_process.program_id == USB_PROGRAM_ID;
+
+        if (is_usb) {
+            gcoc_log("attached to usb: pid=0x%lx", pids[i]);
+            *out_debug = d;
+            return 0;
+        }
+        svcCloseHandle(d); // not usb: detach and let it resume immediately
+    }
+
+    gcoc_log("usb process (0x%016llx) not found among %d processes", USB_PROGRAM_ID, num);
+    return MAKERESULT(Module_Libnx, LibnxError_NotFound);
+}
+
 GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
     GcocStatus st = { GcocState_Unknown, 0, 0, 0 };
 
@@ -74,21 +113,9 @@ GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
         rate_hz = 125;
     }
 
-    Result rc = pmdmntInitialize();
-    if (R_FAILED(rc)) { st.state = GcocState_AttachFailed; st.last_rc = rc; g_status = st; return st; }
-
-    u64 pid = 0;
-    rc = pmdmntGetProcessId(&pid, USB_PROGRAM_ID);
-    pmdmntExit();
-    if (R_FAILED(rc)) {
-        gcoc_log("pmdmntGetProcessId(usb) failed: 0x%x", rc);
-        st.state = GcocState_AttachFailed; st.last_rc = rc; g_status = st; return st;
-    }
-
     Handle debug = INVALID_HANDLE;
-    rc = svcDebugActiveProcess(&debug, pid);
+    Result rc = attach_usb(&debug);
     if (R_FAILED(rc)) {
-        gcoc_log("svcDebugActiveProcess(pid=0x%lx) failed: 0x%x", pid, rc);
         st.state = GcocState_AttachFailed; st.last_rc = rc; g_status = st; return st;
     }
 
