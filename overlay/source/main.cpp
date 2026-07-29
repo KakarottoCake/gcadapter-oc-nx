@@ -219,6 +219,15 @@ private:
 
 class GcocOverlay : public tsl::Overlay {
 public:
+    // libtesla does NOT keep the SD mounted (see hlp::doWithSDCardHandle, which
+    // mounts only for the duration of a call). Without a mounted filesystem there
+    // is no default devoptab device, so any fopen()/mkdir() on /config dereferences
+    // an invalid device pointer and the overlay crashes (fatal 2168-0002). Mount it
+    // once for the whole overlay lifetime; fsInitialize() already ran in __appInit,
+    // and this runs before the GUI (and its file I/O) is constructed.
+    void initServices() override { fsdevMountSdmc(); }
+    void exitServices() override { fsdevUnmountDevice("sdmc"); }
+
     std::unique_ptr<tsl::Gui> loadInitialGui() override {
         return initially<GcocGui>();
     }
