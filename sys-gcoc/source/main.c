@@ -53,6 +53,19 @@ void __appInit(void) {
     Result rc = smInitialize();
     if (R_FAILED(rc)) diagAbortWithResult(rc);
 
+    // Tell libnx which firmware we are on. Without this hosversionGet() is 0, and
+    // version-gated IPC calls fall back to pre-5.0.0 command IDs. On modern
+    // firmware that makes pmdmntGetProcessId() send the wrong pm:dmnt command
+    // (HookToCreateProcess instead of GetProcessId), which fails with
+    // pm::ResultDebugHookInUse (0x80f) and the patcher can never attach to usb.
+    rc = setsysInitialize();
+    if (R_SUCCEEDED(rc)) {
+        SetSysFirmwareVersion fw;
+        if (R_SUCCEEDED(setsysGetFirmwareVersion(&fw)))
+            hosversionSet(MAKEHOSVERSION(fw.major, fw.minor, fw.micro));
+        setsysExit();
+    }
+
     rc = fsInitialize();
     if (R_FAILED(rc)) diagAbortWithResult(rc);
     fsdevMountSdmc();
