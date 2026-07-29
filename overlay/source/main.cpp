@@ -23,6 +23,7 @@ constexpr const char *kConfigDir   = "/config/sys-gcoc";
 constexpr const char *kConfigPath  = "/config/sys-gcoc/config.ini";
 constexpr const char *kStatusPath  = "/config/sys-gcoc/status.ini";
 constexpr const char *kApplyPath   = "/config/sys-gcoc/apply";
+constexpr const char *kVerifyPath  = "/config/sys-gcoc/verify";
 
 constexpr u32 kRates[] = {1000, 500, 250, 125};
 
@@ -103,6 +104,13 @@ void triggerApply() {
     if (f) { fputc('1', f); fclose(f); }
 }
 
+void triggerVerify() {
+    mkdir("/config", 0777);
+    mkdir(kConfigDir, 0777);
+    FILE *f = fopen(kVerifyPath, "w");
+    if (f) { fputc('1', f); fclose(f); }
+}
+
 std::string rateLabel(u32 hz) {
     return std::to_string(hz) + " Hz";
 }
@@ -114,7 +122,7 @@ public:
     GcocGui() { m_settings = loadSettings(); }
 
     tsl::elm::Element *createUI() override {
-        auto *frame = new tsl::elm::OverlayFrame("GC Adapter OC", "gcadapter-oc-nx  v0.1.6-alpha");
+        auto *frame = new tsl::elm::OverlayFrame("GC Adapter OC", "gcadapter-oc-nx  v0.1.7-alpha");
         auto *list = new tsl::elm::List();
 
         // ---- status (read from the sysmodule) -------------------------------
@@ -123,6 +131,8 @@ public:
         std::string state   = readValue(kStatusPath, "state", "sysmodule not running");
         int present         = readInt(kStatusPath, "adapter_present", -1);
         u32  activeRate     = static_cast<u32>(readInt(kStatusPath, "active_rate", 0));
+        std::string endpointState = readValue(kStatusPath, "endpoint_state", "not verified");
+        u32 endpointRate = static_cast<u32>(readInt(kStatusPath, "endpoint_rate", 0));
 
         m_stateItem = new tsl::elm::ListItem("Patch");
         m_stateItem->setValue(state, isBadState(state));
@@ -133,9 +143,14 @@ public:
                                 (present ? "connected" : "not detected"), present == 0);
         list->addItem(m_adapterItem);
 
-        m_activeItem = new tsl::elm::ListItem("Active rate");
+        m_activeItem = new tsl::elm::ListItem("Patch target");
         m_activeItem->setValue(activeRate ? rateLabel(activeRate) : "-");
         list->addItem(m_activeItem);
+
+        m_endpointItem = new tsl::elm::ListItem("Endpoint context");
+        m_endpointItem->setValue(endpointRate ? rateLabel(endpointRate) : endpointState,
+                                 endpointState.find("target programmed") == std::string::npos);
+        list->addItem(m_endpointItem);
 
         // ---- settings -------------------------------------------------------
         list->addItem(new tsl::elm::CategoryHeader("Settings"));
@@ -168,6 +183,17 @@ public:
         });
         list->addItem(reapply);
 
+        auto *verify = new tsl::elm::ListItem("Verify after replug");
+        verify->setClickListener([this](u64 keys) {
+            if (keys & HidNpadButton_A) {
+                triggerVerify();
+                if (m_endpointItem) m_endpointItem->setValue("scanning...", false);
+                return true;
+            }
+            return false;
+        });
+        list->addItem(verify);
+
         // ---- help -----------------------------------------------------------
         list->addItem(new tsl::elm::CategoryHeader("Notes"));
         auto *note1 = new tsl::elm::ListItem("Rate change");
@@ -192,6 +218,12 @@ public:
         u32 activeRate = static_cast<u32>(readInt(kStatusPath, "active_rate", 0));
         if (m_activeItem)
             m_activeItem->setValue(activeRate ? rateLabel(activeRate) : "-");
+
+        std::string endpointState = readValue(kStatusPath, "endpoint_state", "not verified");
+        u32 endpointRate = static_cast<u32>(readInt(kStatusPath, "endpoint_rate", 0));
+        if (m_endpointItem)
+            m_endpointItem->setValue(endpointRate ? rateLabel(endpointRate) : endpointState,
+                                     endpointState.find("target programmed") == std::string::npos);
     }
 
 private:
@@ -216,6 +248,7 @@ private:
     tsl::elm::ListItem *m_stateItem   = nullptr;
     tsl::elm::ListItem *m_adapterItem = nullptr;
     tsl::elm::ListItem *m_activeItem  = nullptr;
+    tsl::elm::ListItem *m_endpointItem = nullptr;
     tsl::elm::ListItem *m_rateItem    = nullptr;
 };
 

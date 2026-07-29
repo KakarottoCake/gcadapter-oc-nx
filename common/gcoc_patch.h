@@ -212,4 +212,58 @@ static inline uint32_t gcoc_hz_for_interval(uint8_t interval) {
     }
 }
 
+// Portable helpers used by the on-console verifier and host tests. An xHCI
+// endpoint context begins with DWORD0/DWORD1. For the official adapter, endpoint
+// 0x81 is interrupt-IN (type 7, 37-byte max packet) and the adjacent 0x02 is
+// interrupt-OUT (type 3, 5-byte max packet).
+static inline uint32_t gcoc_load_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline int gcoc_endpoint_context_matches(const uint8_t *p,
+                                                uint32_t packet_size,
+                                                uint32_t endpoint_type,
+                                                uint8_t *out_interval) {
+    uint32_t dw0 = gcoc_load_u32(p);
+    uint32_t dw1 = gcoc_load_u32(p + 4);
+    uint32_t state = dw0 & 0x7;
+    uint32_t interval = (dw0 >> 16) & 0xFF;
+    uint32_t type = (dw1 >> 3) & 0x7;
+    uint32_t max_packet = (dw1 >> 16) & 0xFFFF;
+
+    if (state != 1 || type != endpoint_type || max_packet != packet_size)
+        return 0;
+    if (interval < GCOC_INTERVAL_MIN || interval > GCOC_INTERVAL_MAX)
+        return 0;
+    if (out_interval) *out_interval = (uint8_t)interval;
+    return 1;
+}
+
+// Returns a bitmask where bit N means a matching adapter context pair with
+// xHCI interval N was found. Supports both xHCI context sizes.
+static inline uint32_t gcoc_scan_context_buffer(const uint8_t *buf, size_t size) {
+    uint32_t mask = 0;
+    static const size_t strides[] = {32, 64};
+
+    for (size_t off = 0; off + 40 <= size; off += 4) {
+        uint8_t in_interval = 0;
+        if (!gcoc_endpoint_context_matches(buf + off, 37, 7, &in_interval))
+            continue;
+
+        for (size_t i = 0; i < sizeof(strides) / sizeof(strides[0]); i++) {
+            size_t stride = strides[i];
+            if (off + stride + 8 > size) continue;
+
+            uint8_t out_interval = 0;
+            if (gcoc_endpoint_context_matches(buf + off + stride, 5, 3,
+                                              &out_interval) &&
+                out_interval == in_interval) {
+                mask |= (1u << in_interval);
+            }
+        }
+    }
+    return mask;
+}
+
 #endif // GCOC_PATCH_H

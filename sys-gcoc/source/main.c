@@ -25,6 +25,7 @@
 #include "patcher.h"
 
 #define APPLY_TRIGGER GCOC_CONFIG_DIR "/apply"
+#define VERIFY_TRIGGER GCOC_CONFIG_DIR "/verify"
 #define STATUS_PATH   GCOC_CONFIG_DIR "/status.ini"
 
 #define POLL_INTERVAL_NS 1000000000ULL // 1s command-file poll
@@ -87,6 +88,10 @@ static void write_status(const GcocConfig *cfg, const GcocStatus *st) {
         "enabled=%d\n"
         "configured_rate=%u\n"
         "active_rate=%u\n"
+        "endpoint_state=%s\n"
+        "endpoint_rate=%u\n"
+        "endpoint_mask=0x%x\n"
+        "endpoint_rc=0x%x\n"
         "adapter_present=-1\n"
         "site_addr=0x%lx\n"
         "last_rc=0x%x\n",
@@ -94,6 +99,10 @@ static void write_status(const GcocConfig *cfg, const GcocStatus *st) {
         cfg->enabled ? 1 : 0,
         cfg->rate_hz,
         st->active_hz,
+        gcoc_endpoint_state_str(st->endpoint_state),
+        st->endpoint_hz,
+        st->endpoint_mask,
+        st->endpoint_rc,
         st->site_addr,
         st->last_rc);
     fclose(f);
@@ -137,6 +146,17 @@ int main(void) {
             gcoc_log_set(cfg.logging);
             apply_now(&cfg);
             remove(APPLY_TRIGGER);
+        }
+
+        // Explicit post-replug diagnostic. This does not acquire the adapter;
+        // it briefly pauses only usb and inspects its device-mapped xHCI contexts.
+        if (file_exists(VERIFY_TRIGGER)) {
+            gcoc_config_load(&cfg);
+            gcoc_log_set(cfg.logging);
+            uint32_t rate = cfg.enabled ? cfg.rate_hz : 125;
+            GcocStatus st = gcoc_patcher_verify_endpoint(rate);
+            write_status(&cfg, &st);
+            remove(VERIFY_TRIGGER);
         }
     }
 

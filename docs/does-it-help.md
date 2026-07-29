@@ -1,11 +1,12 @@
 # Does overclocking the adapter actually help on Switch?
 
-> **Moot in practice (FW 22.1.0 hardware result): you can't overclock it at all.**
-> Raising the rate makes Horizon drop the adapter until a full power-cycle (see the
-> README and `patches.md`). So the "does it help" question below never gets a real
-> test on Switch. It's kept because the *reasoning* — why the benefit would have
-> been jitter, not latency, and why that benefit is unmeasurable on-console anyway —
-> is the honest context for why this wasn't worth forcing through.
+> **Updated hardware status.** The original broad patch made Horizon drop the
+> adapter, but the ownership-safe second pass retained working inputs. Working
+> inputs alone do not establish a faster rate. v0.1.7 can verify that a matching
+> live-looking xHCI endpoint context is programmed for the selected interval;
+> sustained transaction timing still requires an inline USB analyzer. The
+> reasoning below explains why any benefit would be jitter rather than a dramatic
+> reduction in average latency.
 
 You asked for measured facts instead of my reading of a disassembly. Here they
 are. There are two versions of this document's conclusion because I got it half

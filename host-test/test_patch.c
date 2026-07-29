@@ -94,6 +94,42 @@ static int test_patch_codec(void) {
         ok = 0;
     }
 
+    // Build synthetic 32-byte and 64-byte xHCI context pairs matching the
+    // adapter's IN/OUT endpoints, then confirm the verifier distinguishes rates.
+    uint8_t contexts[256];
+    memset(contexts, 0, sizeof(contexts));
+    const uint8_t intervals[] = {GCOC_INTERVAL_500HZ, GCOC_INTERVAL_125HZ};
+    const size_t bases[] = {0, 128};
+    const size_t strides[] = {32, 64};
+    for (size_t i = 0; i < 2; i++) {
+        uint32_t in_dw0 = 1u | ((uint32_t)intervals[i] << 16);
+        uint32_t in_dw1 = (7u << 3) | (37u << 16);
+        uint32_t out_dw0 = 1u | ((uint32_t)intervals[i] << 16);
+        uint32_t out_dw1 = (3u << 3) | (5u << 16);
+        memcpy(contexts + bases[i], &in_dw0, sizeof(in_dw0));
+        memcpy(contexts + bases[i] + 4, &in_dw1, sizeof(in_dw1));
+        memcpy(contexts + bases[i] + strides[i], &out_dw0, sizeof(out_dw0));
+        memcpy(contexts + bases[i] + strides[i] + 4, &out_dw1, sizeof(out_dw1));
+    }
+
+    uint32_t context_mask = gcoc_scan_context_buffer(contexts, sizeof(contexts));
+    uint32_t expected_mask = (1u << GCOC_INTERVAL_500HZ) |
+                             (1u << GCOC_INTERVAL_125HZ);
+    if (context_mask != expected_mask) {
+        printf("FAIL: endpoint-context scan (mask=0x%x expected=0x%x)\n",
+               context_mask, expected_mask);
+        ok = 0;
+    }
+
+    // A wrong packet size must not be accepted.
+    contexts[4 + 2] = 38;
+    contexts[4 + 3] = 0;
+    context_mask = gcoc_scan_context_buffer(contexts, 96);
+    if (context_mask != 0) {
+        printf("FAIL: endpoint-context scan accepted wrong packet size\n");
+        ok = 0;
+    }
+
     printf("codec self-test: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;
 }

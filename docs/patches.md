@@ -12,7 +12,30 @@
 > identifies `usb` through `pm:info` instead of debug-attaching to candidate
 > processes (including potentially `hid`), never opens `usb:hs`, and changes
 > only interval 6 (stock 8 ms) endpoints instead of globally clamping every
-> slower periodic endpoint. This revision still needs hardware validation.
+> slower periodic endpoint. This revision retained working controller inputs in
+> its first hardware test. Because that alone could still be placebo, v0.1.7 adds
+> an explicit live endpoint-context verifier.
+
+## Runtime endpoint verification
+
+After applying a rate and replugging the adapter, the overlay's **Verify after
+replug** action briefly debug-attaches only to `usb` and scans readable memory
+that is marked `MemAttr_IsDeviceMapped`. It looks for adjacent xHCI endpoint
+contexts at both legal context sizes (32 and 64 bytes):
+
+- interrupt IN, endpoint type 7, maximum packet size 37 (`0x81`);
+- interrupt OUT, endpoint type 3, maximum packet size 5 (`0x02`);
+- both in Running state with the same interval.
+
+Those endpoint directions and packet sizes match the official adapter and the
+Linux reference driver's targeted endpoints. Requiring the adjacent pair and
+restricting the scan to DMA-visible mappings greatly reduces false matches.
+
+The result deliberately says **target programmed**, not “measured polling
+rate.” It proves a matching xHCI context carries the selected service interval.
+It cannot prove `hid` keeps transfer requests queued continuously or count
+completed IN transactions. Mixed stock/target candidates are reported as
+inconclusive rather than guessing, since stale DMA contexts may remain visible.
 
 Static analysis of Horizon's `usb` and `hid` sysmodules to find where a USB
 endpoint's polling interval is decided. Everything below was derived from a

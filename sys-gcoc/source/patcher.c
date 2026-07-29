@@ -14,8 +14,12 @@
 // but the loop is general.
 #define SCAN_CHUNK 0x100000
 #define SCAN_OVERLAP (GCOC_PATCH_LEN - 1)
+#define VERIFY_OVERLAP 95 // 32-byte context + possible 64-byte stride - 1
 
-static GcocStatus g_status = { GcocState_Unknown, 0, 0, 0 };
+static GcocStatus g_status = {
+    .state = GcocState_Unknown,
+    .endpoint_state = GcocEndpoint_Unknown,
+};
 
 const char *gcoc_state_str(GcocState s) {
     switch (s) {
@@ -28,6 +32,18 @@ const char *gcoc_state_str(GcocState s) {
         case GcocState_VerifyMismatch:  return "unexpected bytes at site";
         case GcocState_Unknown:
         default:                        return "not attempted";
+    }
+}
+
+const char *gcoc_endpoint_state_str(GcocEndpointState s) {
+    switch (s) {
+        case GcocEndpoint_Programmed: return "target programmed";
+        case GcocEndpoint_Stock:      return "still stock (replug, then verify)";
+        case GcocEndpoint_Mixed:      return "mixed candidates (inconclusive)";
+        case GcocEndpoint_NotFound:   return "adapter context not found";
+        case GcocEndpoint_Error:      return "verification failed";
+        case GcocEndpoint_Unknown:
+        default:                      return "not verified";
     }
 }
 
@@ -107,7 +123,15 @@ static Result attach_usb(Handle *out_debug) {
 }
 
 GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
-    GcocStatus st = { GcocState_Unknown, 0, 0, 0 };
+    GcocStatus st = g_status;
+    st.state = GcocState_Unknown;
+    st.active_hz = 0;
+    st.site_addr = 0;
+    st.last_rc = 0;
+    st.endpoint_state = GcocEndpoint_Unknown;
+    st.endpoint_hz = 0;
+    st.endpoint_mask = 0;
+    st.endpoint_rc = 0;
 
     uint8_t interval = gcoc_interval_for_hz(rate_hz);
     if (interval == 0) {
@@ -219,5 +243,83 @@ GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
     st.state = (interval == GCOC_INTERVAL_125HZ) ? GcocState_Stock : GcocState_Applied;
     g_status = st;
     gcoc_log("patched usb at 0x%lx -> %u Hz (interval %u)", site, rate_hz, interval);
+    return st;
+}
+
+GcocStatus gcoc_patcher_verify_endpoint(uint32_t configured_rate_hz) {
+    GcocStatus st = g_status;
+    st.endpoint_state = GcocEndpoint_Unknown;
+    st.endpoint_hz = 0;
+    st.endpoint_mask = 0;
+    st.endpoint_rc = 0;
+
+    uint8_t target = gcoc_interval_for_hz(configured_rate_hz);
+    if (!target) target = GCOC_INTERVAL_125HZ;
+
+    Handle debug = INVALID_HANDLE;
+    Result rc = attach_usb(&debug);
+    if (R_FAILED(rc)) {
+        st.endpoint_state = GcocEndpoint_Error;
+        st.endpoint_rc = rc;
+        g_status = st;
+        return st;
+    }
+
+    static u8 buf[SCAN_CHUNK];
+    uint64_t scan_addr = 0;
+    uint32_t found_mask = 0;
+
+    while (true) {
+        MemoryInfo mi = {0};
+        u32 pageinfo = 0;
+        rc = svcQueryDebugProcessMemory(&mi, &pageinfo, debug, scan_addr);
+        if (R_FAILED(rc)) break;
+
+        // xHCI contexts are DMA-visible allocations: readable by usb and mapped
+        // into the controller's device address space. Restricting the scan to
+        // these mappings avoids mistaking ordinary heap data for a live context.
+        if ((mi.perm & Perm_R) && (mi.attr & MemAttr_IsDeviceMapped) && mi.size > 0) {
+            uint64_t pos = 0;
+            while (pos < mi.size) {
+                uint64_t want = mi.size - pos;
+                if (want > SCAN_CHUNK) want = SCAN_CHUNK;
+
+                rc = svcReadDebugProcessMemory(buf, debug, mi.addr + pos, want);
+                if (R_FAILED(rc)) break;
+                found_mask |= gcoc_scan_context_buffer(buf, (size_t)want);
+
+                if (want < SCAN_CHUNK) break;
+                pos += SCAN_CHUNK - VERIFY_OVERLAP;
+            }
+            if (R_FAILED(rc)) break;
+        }
+
+        uint64_t next = mi.addr + mi.size;
+        if (next <= scan_addr) break;
+        scan_addr = next;
+    }
+
+    svcCloseHandle(debug);
+
+    st.endpoint_mask = found_mask;
+    if (R_FAILED(rc)) {
+        st.endpoint_state = GcocEndpoint_Error;
+        st.endpoint_rc = rc;
+    } else if (!found_mask) {
+        st.endpoint_state = GcocEndpoint_NotFound;
+    } else if (found_mask == (1u << target)) {
+        st.endpoint_state = GcocEndpoint_Programmed;
+        st.endpoint_hz = gcoc_hz_for_interval(target);
+    } else if (found_mask == (1u << GCOC_INTERVAL_125HZ)) {
+        st.endpoint_state = GcocEndpoint_Stock;
+        st.endpoint_hz = 125;
+    } else {
+        st.endpoint_state = GcocEndpoint_Mixed;
+    }
+
+    g_status = st;
+    gcoc_log("endpoint verify: state=%s mask=0x%x rate=%u rc=0x%x",
+             gcoc_endpoint_state_str(st.endpoint_state), found_mask,
+             st.endpoint_hz, st.endpoint_rc);
     return st;
 }

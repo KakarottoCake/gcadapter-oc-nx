@@ -9,7 +9,7 @@ on Nintendo Switch consoles running
 [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), the same idea as the
 Linux tool [gcadapter-oc-kmod](https://github.com/hannesmann/gcadapter-oc-kmod).
 
-> ## ⚠️ Experimental second pass — hardware validation required
+> ## ⚠️ Experimental — programmed rate can now be checked
 > The original broad patch failed on real hardware (firmware 22.1.0): after the
 > adapter re-enumerated, controllers stopped responding and it disappeared from
 > **Settings → Controllers** until a full power-cycle.
@@ -18,9 +18,38 @@ Linux tool [gcadapter-oc-kmod](https://github.com/hannesmann/gcadapter-oc-kmod).
 > or any unrelated process while looking for `usb`, and it no longer opens
 > `usb:hs` or registers an adapter observer. It changes only endpoints whose
 > original xHCI interval is exactly 8 ms, and disabling restores Nintendo's
-> original instructions byte-for-byte. This revision has not yet been tested on
-> a console, so it still ships disabled. Start with **500 Hz**, then replug the
-> adapter. Be prepared to disable it and fully power-cycle if the adapter drops.
+> original instructions byte-for-byte. The second-pass build has now retained
+> working controller inputs on hardware, but that alone did not prove the new
+> interval reached the live endpoint. This revision adds an explicit endpoint
+> verifier. It still ships disabled; start with **500 Hz**.
+
+## How to check that it is not placebo
+
+1. Select **500 Hz** and enable the patch.
+2. Unplug and reconnect the adapter's black/data USB connector.
+3. Confirm controller inputs still work.
+4. Open the overlay and choose **Verify after replug**.
+5. Read **Endpoint context**:
+
+   - **500 Hz** (or your selected rate) means the matching live-looking xHCI
+     endpoint-context pair is programmed with that interval.
+   - **125 Hz** means the adapter is still configured at stock speed; replug it
+     and verify again.
+   - **mixed candidates** is inconclusive, usually because both current and
+     stale DMA contexts are visible.
+   - **adapter context not found** means the verifier could not identify the
+     adapter; it does not prove either rate.
+
+The verifier matches the official adapter's adjacent interrupt-IN and
+interrupt-OUT xHCI contexts by endpoint type and their distinctive 37-byte and
+5-byte maximum packet sizes. It scans only memory that Horizon's `usb` process
+has mapped to the controller. It never opens or acquires the USB interface.
+
+This proves the **host controller was programmed for the selected service
+interval**. It does not count completed USB transactions, so the strictest proof
+of a sustained 500/1000 Hz transfer rate still requires an inline USB protocol
+analyzer. A high-speed-camera input-latency test is weaker because the Switch's
+60 Hz frame cadence can mask a 1–7 ms polling difference.
 
 ---
 
@@ -42,11 +71,10 @@ Linux tool [gcadapter-oc-kmod](https://github.com/hannesmann/gcadapter-oc-kmod).
   global 125 Hz clamp installed.
 - **The adapter and encoding remain plausible.** The same adapter runs at
   1000 Hz on Linux, and full-speed xHCI interval 3 legally represents 1 ms.
-- **Even if a rate had worked, we couldn't have proven it helped.** Because `hid`
-  exclusively owns the adapter, nothing in userspace can time the real transfers,
-  so the actual poll rate (and any jitter improvement) is unmeasurable on-console.
-  The upside was always going to be unverifiable — and on Switch the ~60 Hz frame
-  cadence dominates input latency anyway. See
+- **Verification now has two levels.** The overlay can verify the live-looking
+  xHCI endpoint context is programmed for the target. Counting completed bus
+  transactions remains unavailable while native `hid` owns the adapter, so an
+  inline USB analyzer is still the final authority. See
   [docs/does-it-help.md](docs/does-it-help.md).
 
 The earlier failure does not prove which of the removed interactions was
@@ -132,17 +160,18 @@ never write to your firmware.**
 ### If you still want to experiment (at your own risk)
 
 It ships **disabled**. If you enable it (`enabled=1` in
-`/config/sys-gcoc/config.ini`, or the overlay) and plug in the adapter, expect the
-adapter to stop working until you **disable it and fully power-cycle the console**
-(a re-apply + replug is *not* enough — the USB stack stays wedged until shutdown).
-There is no known rate that is both safe and verified on Switch.
+`/config/sys-gcoc/config.ini`, or the overlay), be prepared for the adapter to
+drop. If it does, **disable it and fully power-cycle the console**; a re-apply +
+replug was not enough to recover from the original broad patch's failure.
+The second-pass ownership-safe patch has retained working inputs on one hardware
+test. Use **Verify after replug** before treating the selected rate as programmed.
 
 ### Firmware / RE notes
 
 The 32-byte patch signature is byte-identical across firmware **16.0.3, 20.5.4,
 and 22.1.0** — Nintendo has not touched that code in six versions — so the patcher
-locates the site reliably. That was never the blocker; Horizon's refusal to
-sustain the faster endpoint is.
+locates the site reliably. The unresolved question is whether Horizon keeps
+transfers queued continuously at the newly programmed interval.
 
 ### Credits & license
 
