@@ -8,14 +8,16 @@
 //
 // See docs/patches.md for the derivation. In short: the `usb` sysmodule writes
 // an endpoint's xHCI Interval into Endpoint Context DWORD0 with a `ldrb`/`bfi`
-// pair. We replace a 32-byte (8-instruction) window around it with a clamp:
+// pair. We replace a 32-byte (8-instruction) window around it with a targeted
+// substitution:
 //
-//     interval = min(interval, MAX)
+//     if (interval == 6) interval = TARGET
 //
-// where MAX is the xHCI interval exponent for the desired rate. Because xHCI
-// interval is an exponent (period = 2^interval * 125us), a *larger* MAX means a
-// *slower* poll, and the clamp only ever shortens the period, never lengthens
-// it. So the patch can never make any device poll slower than stock.
+// Six is the xHCI interval exponent for the adapter's stock 8 ms period. The
+// previous global clamp changed every slower periodic endpoint on the console,
+// including unrelated interrupt and isochronous devices. Restricting the
+// substitution to stock-8-ms endpoints is not as strong as a VID/PID check, but
+// it is the narrowest safe condition available in this eight-instruction site.
 
 #ifndef GCOC_PATCH_H
 #define GCOC_PATCH_H
@@ -34,7 +36,7 @@
 #define GCOC_INTERVAL_125HZ  6
 
 #define GCOC_INTERVAL_MIN 3  // full-speed USB floor: 1ms is the fastest a FS bus polls
-#define GCOC_INTERVAL_MAX 6  // == stock; behaviourally a no-op, used to self-test the writer
+#define GCOC_INTERVAL_MAX 6
 
 #define GCOC_PATCH_LEN 32
 
@@ -69,26 +71,26 @@ static const uint8_t GCOC_PATTERN_MASK[GCOC_PATCH_LEN] = {
     0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
 };
 
-// The replacement window, clamping the interval:
+// The replacement window, changing only stock 8 ms endpoints:
 //
 //   ldrb w12, [x19, #6]
-//   mov  w11, #MAX
-//   cmp  w12, #MAX
-//   csel w12, w11, w12, hi       ; w12 = min(interval, MAX), unsigned
+//   cmp  w12, #6
+//   mov  w11, #TARGET
+//   csel w12, w11, w12, eq       ; only 6 (8 ms) becomes TARGET
 //   mov  w11, #1                 ; reproduce the original DWORD0 = 1
 //   bfi  w11, w12, #16, #8
 //   str  w11, [x22]
 //   nop
 //
 // Only w11/w12 are written, which are exactly the registers the original window
-// already clobbers, so nothing downstream is disturbed. MAX is encoded into two
-// instructions (the `mov w11` and the `cmp`); gcoc_build_patch() fills them.
+// already clobbers, so nothing downstream is disturbed. TARGET is encoded only
+// in the `mov w11`; the comparison always remains the stock exponent 6.
 //
-// Base bytes are the assembled MAX=6 form; the two MAX-dependent fields are
-// overwritten by gcoc_build_patch().
+// Base bytes are the assembled TARGET=6 form; gcoc_build_patch() replaces the
+// MOVZ immediate.
 static const uint8_t GCOC_REPLACE_BASE[GCOC_PATCH_LEN] = {
-    0x6c, 0x1a, 0x40, 0x39, 0xcb, 0x00, 0x80, 0x52,
-    0x9f, 0x19, 0x00, 0x71, 0x6c, 0x81, 0x8c, 0x1a,
+    0x6c, 0x1a, 0x40, 0x39, 0x9f, 0x19, 0x00, 0x71,
+    0xcb, 0x00, 0x80, 0x52, 0x6c, 0x01, 0x8c, 0x1a,
     0x2b, 0x00, 0x80, 0x52, 0x8b, 0x1d, 0x10, 0x33,
     0xcb, 0x02, 0x00, 0xb9, 0x1f, 0x20, 0x03, 0xd5,
 };
@@ -96,9 +98,8 @@ static const uint8_t GCOC_REPLACE_BASE[GCOC_PATCH_LEN] = {
 // Fills GCOC_REPLACE_BASE with `interval` and writes 32 bytes to out.
 // Returns 0 on success, non-zero if interval is out of range.
 //
-// The two encoded fields:
-//   offset 4  : `mov w11, #imm`  -> AArch64 MOVZ, imm16 at bits [20:5]
-//   offset 8  : `cmp w12, #imm`  -> SUBS wzr, w12, #imm, imm12 at bits [21:10]
+// The encoded field:
+//   offset 8  : `mov w11, #imm`  -> AArch64 MOVZ, imm16 at bits [20:5]
 // Rather than re-derive the encodings, we patch the immediate fields of the
 // known-good base instructions, which keeps this dependency-free and exact.
 static inline int gcoc_build_patch(uint8_t interval, uint8_t out[GCOC_PATCH_LEN]) {
@@ -108,17 +109,11 @@ static inline int gcoc_build_patch(uint8_t interval, uint8_t out[GCOC_PATCH_LEN]
 
     // Read the two 32-bit little-endian instructions, replace their immediate,
     // write them back. imm is 3..6, well within both fields.
-    uint32_t movw = (uint32_t)out[4] | ((uint32_t)out[5] << 8) |
-                    ((uint32_t)out[6] << 16) | ((uint32_t)out[7] << 24);
-    movw = (movw & ~(0xFFFFu << 5)) | ((uint32_t)interval << 5);
-    out[4] = movw & 0xFF; out[5] = (movw >> 8) & 0xFF;
-    out[6] = (movw >> 16) & 0xFF; out[7] = (movw >> 24) & 0xFF;
-
-    uint32_t cmpw = (uint32_t)out[8] | ((uint32_t)out[9] << 8) |
+    uint32_t movw = (uint32_t)out[8] | ((uint32_t)out[9] << 8) |
                     ((uint32_t)out[10] << 16) | ((uint32_t)out[11] << 24);
-    cmpw = (cmpw & ~(0xFFFu << 10)) | ((uint32_t)interval << 10);
-    out[8] = cmpw & 0xFF; out[9] = (cmpw >> 8) & 0xFF;
-    out[10] = (cmpw >> 16) & 0xFF; out[11] = (cmpw >> 24) & 0xFF;
+    movw = (movw & ~(0xFFFFu << 5)) | ((uint32_t)interval << 5);
+    out[8] = movw & 0xFF; out[9] = (movw >> 8) & 0xFF;
+    out[10] = (movw >> 16) & 0xFF; out[11] = (movw >> 24) & 0xFF;
 
     return 0;
 }
@@ -160,15 +155,12 @@ static inline int gcoc_find_pattern(const uint8_t *image, size_t size, size_t *o
 // different rate idempotently, without mistaking unrelated code for its site.
 static inline int gcoc_is_applied(const uint8_t *p, uint8_t *out_interval) {
     for (size_t i = 0; i < GCOC_PATCH_LEN; i++) {
-        if (i >= 4 && i < 12) continue; // the mov/cmp immediate region
+        if (i >= 8 && i < 12) continue; // the MOVZ immediate region
         if (p[i] != GCOC_REPLACE_BASE[i]) return 0;
     }
-    // Recover the interval from the mov immediate and sanity-check the cmp matches.
-    uint32_t movw = p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24);
-    uint32_t cmpw = p[8] | (p[9] << 8) | (p[10] << 16) | ((uint32_t)p[11] << 24);
+    // Recover the target interval from the MOVZ immediate.
+    uint32_t movw = p[8] | (p[9] << 8) | (p[10] << 16) | ((uint32_t)p[11] << 24);
     uint8_t mov_imm = (movw >> 5) & 0xFFFF;
-    uint8_t cmp_imm = (cmpw >> 10) & 0xFFF;
-    if (mov_imm != cmp_imm) return 0;
     if (mov_imm < GCOC_INTERVAL_MIN || mov_imm > GCOC_INTERVAL_MAX) return 0;
     if (out_interval) *out_interval = mov_imm;
     return 1;

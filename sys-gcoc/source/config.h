@@ -14,7 +14,7 @@ typedef struct {
     bool     logging;
 } GcocConfig;
 
-// Fills cfg with defaults (enabled, 1000 Hz, apply-on-boot, no logging).
+// Fills cfg with safe defaults (disabled, 500 Hz selected, no boot apply/logging).
 void gcoc_config_defaults(GcocConfig *cfg);
 
 // Loads GCOC_CONFIG_PATH into cfg. Missing keys keep their default. If the file

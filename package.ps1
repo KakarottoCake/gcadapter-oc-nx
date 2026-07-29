@@ -34,15 +34,15 @@ New-Item -ItemType Directory -Force $cfgdir | Out-Null
 @"
 ; gcadapter-oc-nx configuration
 ;
-; WARNING: overclocking does NOT work on Switch. On real hardware, raising the
-; rate makes Horizon drop the adapter entirely (no inputs; gone from Settings ->
-; Controllers) until you disable this and FULLY power-cycle the console. See the
-; README. This ships DISABLED for that reason - enabling it is an experiment.
+; WARNING: the first broad-patch hardware test made Horizon drop the adapter
+; entirely until a full power-cycle. This second-pass build avoids touching hid,
+; leaves adapter ownership exclusively with Horizon, and narrows the timing
+; change, but it is not yet hardware-verified. Read the README first.
 ;
 ; rate: 1000 | 500 | 250 | 125   (see docs/patches.md)
 [general]
 enabled=0
-rate=125
+rate=500
 apply_on_boot=0
 logging=0
 "@ | Set-Content -Path (Join-Path $cfgdir 'config.ini') -Encoding ASCII

@@ -40,7 +40,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 
 APP_TITLE			:=		GC Adapter OC
 APP_AUTHOR			:=		gcadapter-oc-nx
-APP_VERSION 	:= 		1.0.0
+APP_VERSION 	:= 		0.1.6-alpha
 
 TARGET		:=	gcoc-overlay
 BUILD		:=	build

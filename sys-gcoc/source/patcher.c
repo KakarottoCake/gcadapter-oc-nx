@@ -64,13 +64,10 @@ static bool scan_region(Handle debug, u64 base, u64 size, u8 *buf,
     return false; // not in this region
 }
 
-// Attach to the usb sysmodule without going through pm. The pm:dmnt path
-// (pmdmntGetProcessId) proved fragile across firmware: libnx's per-version command
-// IDs and response parsing can hand back a process id the kernel then rejects with
-// InvalidProcessId. Instead, enumerate process ids straight from the kernel - those
-// are always valid - attach to each, read its CreateProcess debug event to learn
-// the program id, and keep the handle only for usb. Requires svcGetProcessList
-// (0x65) and svcGetDebugEvent (0x63), both granted in the npdm.
+// Find usb without debug-attaching to every process. DebugActiveProcess pauses
+// its target, so probing processes one-by-one could briefly stop hid while it
+// owns the GameCube adapter. pm:info maps the kernel-sourced PID to a program ID
+// without taking control of the process; we debug-attach only after finding usb.
 static Result attach_usb(Handle *out_debug) {
     *out_debug = INVALID_HANDLE;
 
@@ -79,28 +76,34 @@ static Result attach_usb(Handle *out_debug) {
     Result rc = svcGetProcessList(&num, pids, (s32)(sizeof(pids) / sizeof(pids[0])));
     if (R_FAILED(rc)) { gcoc_log("svcGetProcessList failed: 0x%x", rc); return rc; }
 
-    for (s32 i = 0; i < num; i++) {
-        Handle d = INVALID_HANDLE;
-        // Debugging our own process (and a few protected ones) fails; just skip.
-        if (R_FAILED(svcDebugActiveProcess(&d, pids[i]))) continue;
-
-        // The first debug event after attaching is always CreateProcess, which
-        // carries the program id.
-        DebugEventInfo ev;
-        bool is_usb = R_SUCCEEDED(svcGetDebugEvent(&ev, d)) &&
-                      ev.type == DebugEventType_CreateProcess &&
-                      ev.info.create_process.program_id == USB_PROGRAM_ID;
-
-        if (is_usb) {
-            gcoc_log("attached to usb: pid=0x%lx", pids[i]);
-            *out_debug = d;
-            return 0;
-        }
-        svcCloseHandle(d); // not usb: detach and let it resume immediately
+    rc = pminfoInitialize();
+    if (R_FAILED(rc)) {
+        gcoc_log("pminfoInitialize failed: 0x%x", rc);
+        return rc;
     }
 
-    gcoc_log("usb process (0x%016llx) not found among %d processes", USB_PROGRAM_ID, num);
-    return MAKERESULT(Module_Libnx, LibnxError_NotFound);
+    u64 usb_pid = 0;
+    for (s32 i = 0; i < num; i++) {
+        u64 program_id = 0;
+        if (R_SUCCEEDED(pminfoGetProgramId(&program_id, pids[i])) &&
+            program_id == USB_PROGRAM_ID) {
+            usb_pid = pids[i];
+            break;
+        }
+    }
+    pminfoExit();
+
+    if (!usb_pid) {
+        gcoc_log("usb process (0x%016llx) not found among %d processes", USB_PROGRAM_ID, num);
+        return MAKERESULT(Module_Libnx, LibnxError_NotFound);
+    }
+
+    rc = svcDebugActiveProcess(out_debug, usb_pid);
+    if (R_FAILED(rc))
+        gcoc_log("svcDebugActiveProcess(usb pid=0x%lx) failed: 0x%x", usb_pid, rc);
+    else
+        gcoc_log("attached only to usb: pid=0x%lx", usb_pid);
+    return rc;
 }
 
 GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
@@ -176,9 +179,14 @@ GcocStatus gcoc_patcher_apply(uint32_t rate_hz) {
         st.state = GcocState_VerifyMismatch; st.last_rc = 0; g_status = st; return st;
     }
 
-    // Build and write.
+    // Build the targeted patch, or restore Nintendo's exact original code for
+    // stock/disabled. A 125 Hz clamp is not equivalent to stock because it also
+    // changes unrelated endpoints slower than 8 ms.
     u8 patch[GCOC_PATCH_LEN];
-    gcoc_build_patch(interval, patch);
+    if (interval == GCOC_INTERVAL_125HZ)
+        memcpy(patch, GCOC_PATTERN, GCOC_PATCH_LEN);
+    else
+        gcoc_build_patch(interval, patch);
 
     if (memcmp(cur, patch, GCOC_PATCH_LEN) == 0) {
         // Already exactly what we want; nothing to write.

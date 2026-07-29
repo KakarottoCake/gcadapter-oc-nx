@@ -24,9 +24,9 @@ typedef struct {
     Result    last_rc;          // last libnx/kernel Result, for diagnostics
 } GcocStatus;
 
-// Attaches to the `usb` sysmodule and writes the clamp for `rate_hz`
-// (1000/500/250/125). Passing 125 or a disabled state writes the stock-
-// equivalent clamp, which is a safe no-op used to prove the writer works.
+// Attaches to the `usb` sysmodule and writes the targeted substitution for `rate_hz`
+// (1000/500/250/125). Passing 125 or a disabled state restores Nintendo's
+// original instructions byte-for-byte.
 //
 // Idempotent: recognises its own previous patch and rewrites in place. Verifies
 // the bytes at the site are either stock or a prior patch before writing, and

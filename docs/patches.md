@@ -1,14 +1,18 @@
 # Reverse engineering notes
 
-> **Hardware result (FW 22.1.0): the patch works, the overclock does not.** The
-> sysmodule attaches to `usb`, locates the site below, writes the 1000 Hz clamp,
-> and verifies it — the patched address' offset (`0x30c0c`) matched this document's
+> **First hardware result (FW 22.1.0): the broad patch did not work.** The
+> sysmodule attached to `usb`, located the site below, wrote the 1000 Hz clamp,
+> and verified it — the patched address' offset (`0x30c0c`) matched this document's
 > independent RE of 22.1.0 exactly. But once the adapter re-enumerates at the
 > faster rate, **Horizon's USB/HID stack drops it** (no inputs; gone from Settings
 > → Controllers) until a full power-cycle. The adapter runs at 1000 Hz fine on
-> Linux and the xHCI interval encoding here is correct, so the failure is Horizon
-> not sustaining the faster endpoint — not the patch and not the adapter. The
-> project is shelved as a negative result; everything below stands as the RE record.
+> Linux and the xHCI interval encoding here is correct.
+>
+> The second-pass patch removes confounding interactions from that test: it
+> identifies `usb` through `pm:info` instead of debug-attaching to candidate
+> processes (including potentially `hid`), never opens `usb:hs`, and changes
+> only interval 6 (stock 8 ms) endpoints instead of globally clamping every
+> slower periodic endpoint. This revision still needs hardware validation.
 
 Static analysis of Horizon's `usb` and `hid` sysmodules to find where a USB
 endpoint's polling interval is decided. Everything below was derived from a
@@ -116,17 +120,17 @@ cb0240b9 6b711d12 6b010032 cb0200b9 6b1a4039 cc0240b9 6c1d1033 cc0200b9
 Identical across four firmware majors is a good sign for a pattern-based
 patcher, though it is not a guarantee about future versions.
 
-## The proposed patch
+## The second-pass targeted patch
 
-Replace the 32-byte window with a clamp: `if (interval > MAX) interval = MAX`.
+Replace the 32-byte window with a conditional substitution:
+`if (interval == 6) interval = TARGET`.
 
 ```asm
-mov  w11, #1              ; DWORD0 = 1; the context was just zeroed, so the
-                          ; original ldr/and/orr/str provably produces exactly 1
 ldrb w12, [x19, #6]
-mov  w13, #MAX
-cmp  w12, #MAX
-csel w12, w13, w12, hi    ; unsigned >, so this only ever shortens the period
+cmp  w12, #6              ; adapter's stock 8 ms xHCI exponent
+mov  w11, #TARGET
+csel w12, w11, w12, eq    ; leave every other interval unchanged
+mov  w11, #1              ; original code also produces DWORD0 = 1 here
 bfi  w11, w12, #16, #8
 str  w11, [x22]
 nop
@@ -135,15 +139,14 @@ nop
 Eight instructions replacing eight, so no code cave and no relocation. Encodings
 were produced by `aarch64-none-elf-as`, not by hand:
 
-| MAX | rate | patched bytes |
+| TARGET | rate | patched bytes |
 |---|---|---|
-| 3 | 1000 Hz | `2b0080526c1a40396d0080529f0d0071ac818c1a8b1d1033cb0200b91f2003d5` |
-| 4 | 500 Hz | `2b0080526c1a40398d0080529f110071ac818c1a8b1d1033cb0200b91f2003d5` |
-| 5 | 250 Hz | `2b0080526c1a4039ad0080529f150071ac818c1a8b1d1033cb0200b91f2003d5` |
-| 6 | 125 Hz | `2b0080526c1a4039cd0080529f190071ac818c1a8b1d1033cb0200b91f2003d5` |
+| 3 | 1000 Hz | `6c1a40399f1900716b0080526c018c1a2b0080528b1d1033cb0200b91f2003d5` |
+| 4 | 500 Hz | `6c1a40399f1900718b0080526c018c1a2b0080528b1d1033cb0200b91f2003d5` |
+| 5 | 250 Hz | `6c1a40399f190071ab0080526c018c1a2b0080528b1d1033cb0200b91f2003d5` |
 
-MAX=6 is behaviourally identical to stock and is the safe way to test that the
-patcher writes correctly before changing any timing.
+At 125 Hz or when disabled, the patcher restores the original 32 bytes exactly;
+it does not install a TARGET=6 substitution.
 
 ## What is still unproven
 
@@ -155,13 +158,12 @@ project:
    in `hid`'s disassembly; measurable directly with gcprobe section 6.
 2. **Does the adapter tolerate 1 ms?** The Linux module's README warns about
    stutter and suggests 500 Hz as a fallback, on the same hardware.
-3. **The clamp is global.** Every interrupt *and isochronous* endpoint slower
-   than MAX gets sped up, not just the adapter — this function is not
-   device-aware, and nothing at this point in the code identifies the device.
-   USB audio is the obvious hazard: isochronous endpoints run through this same
-   path. Scoping it to one VID/PID needs a code cave and a way to reach the
-   device from the endpoint structure, neither of which is worked out.
-4. **`[x19, #6]` is read, not written, here.** The clamp assumes the value is
+3. **The substitution is not VID/PID-scoped.** Any endpoint whose encoded
+   interval is exactly 6 is changed, not just `057e:0337`. Other intervals,
+   including slower USB audio endpoints, are now left unchanged. A true device
+   check still needs a code cave and a path from this endpoint structure to its
+   parent device.
+4. **`[x19, #6]` is read, not written, here.** The patch assumes the value is
    the final xHCI exponent. Strongly evidenced, not proven by execution.
 5. **Whether re-opening an endpoint reconfigures it.** The patch takes effect
    when an endpoint is configured, so it needs the adapter replugged after
@@ -172,6 +174,7 @@ project:
 
 1. Run gcprobe. Confirm Q1, get the adapter's real `bInterval`, and answer
    whether `usb` honours a client-supplied one via section 6.
-2. Build the patcher with MAX=6 (a no-op) and confirm it finds the pattern,
-   verifies the expected bytes, and writes without breaking USB.
-3. Only then try MAX=3, with a USB audio device connected as the canary.
+2. Apply 125 Hz/disabled and confirm it finds the site while leaving the adapter
+   working; this now restores the exact stock instructions.
+3. Enable 500 Hz, replug the adapter, and confirm native input and rumble still
+   work before attempting 1000 Hz.

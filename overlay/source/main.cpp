@@ -64,15 +64,15 @@ int readInt(const char *path, const char *key, int fallback) {
 }
 
 struct Settings {
-    bool enabled = true;
-    u32  rate = 1000;
+    bool enabled = false;
+    u32  rate = 500;
 };
 
 Settings loadSettings() {
     Settings s;
-    s.enabled = readInt(kConfigPath, "enabled", 1) != 0;
-    u32 r = static_cast<u32>(readInt(kConfigPath, "rate", 1000));
-    s.rate = (gcoc_interval_for_hz(r) != 0) ? r : 1000;
+    s.enabled = readInt(kConfigPath, "enabled", 0) != 0;
+    u32 r = static_cast<u32>(readInt(kConfigPath, "rate", 500));
+    s.rate = (gcoc_interval_for_hz(r) != 0) ? r : 500;
     return s;
 }
 
@@ -114,22 +114,23 @@ public:
     GcocGui() { m_settings = loadSettings(); }
 
     tsl::elm::Element *createUI() override {
-        auto *frame = new tsl::elm::OverlayFrame("GC Adapter OC", "gcadapter-oc-nx  v1.0.0");
+        auto *frame = new tsl::elm::OverlayFrame("GC Adapter OC", "gcadapter-oc-nx  v0.1.6-alpha");
         auto *list = new tsl::elm::List();
 
         // ---- status (read from the sysmodule) -------------------------------
         list->addItem(new tsl::elm::CategoryHeader("Status"));
 
         std::string state   = readValue(kStatusPath, "state", "sysmodule not running");
-        bool present        = readInt(kStatusPath, "adapter_present", 0) != 0;
+        int present         = readInt(kStatusPath, "adapter_present", -1);
         u32  activeRate     = static_cast<u32>(readInt(kStatusPath, "active_rate", 0));
 
         m_stateItem = new tsl::elm::ListItem("Patch");
         m_stateItem->setValue(state, isBadState(state));
         list->addItem(m_stateItem);
 
-        m_adapterItem = new tsl::elm::ListItem("Adapter");
-        m_adapterItem->setValue(present ? "connected" : "not detected", !present);
+        m_adapterItem = new tsl::elm::ListItem("Adapter ownership");
+        m_adapterItem->setValue(present < 0 ? "left to Horizon" :
+                                (present ? "connected" : "not detected"), present == 0);
         list->addItem(m_adapterItem);
 
         m_activeItem = new tsl::elm::ListItem("Active rate");
@@ -183,9 +184,10 @@ public:
         std::string state = readValue(kStatusPath, "state", "sysmodule not running");
         m_stateItem->setValue(state, isBadState(state));
 
-        bool present = readInt(kStatusPath, "adapter_present", 0) != 0;
+        int present = readInt(kStatusPath, "adapter_present", -1);
         if (m_adapterItem)
-            m_adapterItem->setValue(present ? "connected" : "not detected", !present);
+            m_adapterItem->setValue(present < 0 ? "left to Horizon" :
+                                    (present ? "connected" : "not detected"), present == 0);
 
         u32 activeRate = static_cast<u32>(readInt(kStatusPath, "active_rate", 0));
         if (m_activeItem)

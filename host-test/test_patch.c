@@ -44,6 +44,60 @@ static void hexline(const char *label, const uint8_t *p, size_t n) {
     printf("\n");
 }
 
+static int test_patch_codec(void) {
+    int ok = 1;
+
+    for (uint8_t iv = GCOC_INTERVAL_MIN; iv <= GCOC_INTERVAL_MAX; iv++) {
+        uint8_t p[GCOC_PATCH_LEN];
+        if (gcoc_build_patch(iv, p) != 0) {
+            printf("FAIL: build_patch rejected interval %u\n", iv);
+            ok = 0;
+            continue;
+        }
+
+        uint8_t decoded = 0;
+        if (!gcoc_is_applied(p, &decoded) || decoded != iv) {
+            printf("FAIL: patch recognition round-trip for interval %u (decoded=%u)\n",
+                   iv, decoded);
+            ok = 0;
+        }
+
+        uint32_t cmpw = p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24);
+        uint32_t movw = p[8] | (p[9] << 8) | (p[10] << 16) | ((uint32_t)p[11] << 24);
+        uint8_t cmp_imm = (cmpw >> 10) & 0xFFF;
+        uint8_t mov_imm = (movw >> 5) & 0xFFFF;
+        if (cmp_imm != GCOC_INTERVAL_125HZ || mov_imm != iv) {
+            printf("FAIL: targeted encoding for interval %u (cmp=%u mov=%u)\n",
+                   iv, cmp_imm, mov_imm);
+            ok = 0;
+        }
+    }
+
+    uint8_t synthetic[GCOC_PATCH_LEN * 3];
+    memset(synthetic, 0xA5, sizeof(synthetic));
+    memcpy(synthetic + GCOC_PATCH_LEN, GCOC_PATTERN, GCOC_PATCH_LEN);
+
+    size_t off = 0;
+    uint8_t applied = 0xFF;
+    if (gcoc_find_site(synthetic, sizeof(synthetic), &off, &applied) != 1 ||
+        off != GCOC_PATCH_LEN || applied != 0) {
+        printf("FAIL: synthetic stock-site scan\n");
+        ok = 0;
+    }
+
+    uint8_t patch[GCOC_PATCH_LEN];
+    gcoc_build_patch(GCOC_INTERVAL_500HZ, patch);
+    memcpy(synthetic + GCOC_PATCH_LEN, patch, GCOC_PATCH_LEN);
+    if (gcoc_find_site(synthetic, sizeof(synthetic), &off, &applied) != 1 ||
+        off != GCOC_PATCH_LEN || applied != GCOC_INTERVAL_500HZ) {
+        printf("FAIL: synthetic applied-site scan\n");
+        ok = 0;
+    }
+
+    printf("codec self-test: %s\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}
+
 static int test_image(const char *path) {
     printf("=== %s ===\n", path);
 
@@ -99,16 +153,16 @@ static int test_image(const char *path) {
         ok = 0;
     }
 
-    // Round-trip the encoder: rebuild each rate and confirm the immediate fields
-    // decode back to the intended interval.
+    // Round-trip the encoder: rebuild each rate and confirm the target MOVZ
+    // decodes back to the intended interval while the stock comparison stays 6.
     for (uint8_t iv = GCOC_INTERVAL_MIN; iv <= GCOC_INTERVAL_MAX; iv++) {
         uint8_t p[GCOC_PATCH_LEN];
         gcoc_build_patch(iv, p);
-        uint32_t movw = p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24);
-        uint32_t cmpw = p[8] | (p[9] << 8) | (p[10] << 16) | ((uint32_t)p[11] << 24);
+        uint32_t cmpw = p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24);
+        uint32_t movw = p[8] | (p[9] << 8) | (p[10] << 16) | ((uint32_t)p[11] << 24);
         uint8_t mov_imm = (movw >> 5) & 0xFFFF;
         uint8_t cmp_imm = (cmpw >> 10) & 0xFFF;
-        if (mov_imm != iv || cmp_imm != iv) {
+        if (mov_imm != iv || cmp_imm != GCOC_INTERVAL_125HZ) {
             printf("  FAIL: encode round-trip for interval %u (mov=%u cmp=%u)\n",
                    iv, mov_imm, cmp_imm);
             ok = 0;
@@ -122,12 +176,13 @@ static int test_image(const char *path) {
 }
 
 int main(int argc, char **argv) {
+    int failures = test_patch_codec();
+
     if (argc < 2) {
-        fprintf(stderr, "usage: %s <usb.bin> [more...]\n", argv[0]);
-        return 2;
+        printf("No firmware image supplied; codec-only validation complete.\n");
+        return failures ? 1 : 0;
     }
 
-    int failures = 0;
     for (int i = 1; i < argc; i++) failures += test_image(argv[i]);
 
     printf("%s: %d image(s), %d failure(s)\n",

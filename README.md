@@ -1,7 +1,7 @@
 # gcadapter-oc-nx
 
-**An attempt to overclock the official GameCube adapter on a hacked Switch — and
-an honest writeup of why it does not work in practice.**
+**An experimental, narrowly-scoped attempt to overclock the official GameCube
+adapter on a hacked Switch without taking ownership away from Horizon.**
 
 This project set out to raise the USB polling rate of the official Wii U / Switch
 GameCube adapter (model WUP-028, `057e:0337`) from its stock 125 Hz up to 1000 Hz
@@ -9,37 +9,39 @@ on Nintendo Switch consoles running
 [Atmosphère](https://github.com/Atmosphere-NX/Atmosphere), the same idea as the
 Linux tool [gcadapter-oc-kmod](https://github.com/hannesmann/gcadapter-oc-kmod).
 
-The tooling works perfectly. The overclock does not.
-
-> ## ❌ Result: this does not work on Switch — do not use it to actually overclock
-> On real hardware (firmware 22.1.0), the plugin **correctly applies** the patch —
-> and the moment the adapter re-enumerates at the higher rate, **Horizon can no
-> longer talk to it.** Controllers stop responding and the adapter disappears from
-> **Settings → Controllers**. Recovery requires a **full power-cycle** with the
-> plugin disabled. No permanent damage — a USB polling-rate change cannot brick a
-> passive device — but the adapter is unusable while it's active.
+> ## ⚠️ Experimental second pass — hardware validation required
+> The original broad patch failed on real hardware (firmware 22.1.0): after the
+> adapter re-enumerated, controllers stopped responding and it disappeared from
+> **Settings → Controllers** until a full power-cycle.
 >
-> **It now ships disabled by default.** It is kept online as a documented negative
-> result and a reusable Horizon-patching reference, not as something you should run.
+> This revision removes two possible causes. It no longer debug-attaches to `hid`
+> or any unrelated process while looking for `usb`, and it no longer opens
+> `usb:hs` or registers an adapter observer. It changes only endpoints whose
+> original xHCI interval is exactly 8 ms, and disabling restores Nintendo's
+> original instructions byte-for-byte. This revision has not yet been tested on
+> a console, so it still ships disabled. Start with **500 Hz**, then replug the
+> adapter. Be prepared to disable it and fully power-cycle if the adapter drops.
 
 ---
 
-## What we learned
+## What changed after the first hardware test
 
-The interesting part is *where* it fails, because it isn't where you'd guess.
-
-- **The patch itself is correct and verified.** The sysmodule finds the exact
-  instruction in the `usb` module that programs the endpoint's polling interval,
-  writes the clamp, and reads it back to confirm. On 22.1.0 the patch site was
-  even cross-checked against an independent reverse-engineering of that firmware —
-  same offset. The machinery is sound.
-- **The adapter is not the problem.** The same adapter runs at 1000 Hz happily on
-  Linux via gcadapter-oc-kmod. Our xHCI interval encoding is also correct
-  (full-speed interrupt: interval 3 = 1 ms = 1000 Hz, which is a legal value).
-- **Horizon's USB/HID stack is the problem.** When the adapter's interrupt
-  endpoint is reconfigured to poll faster, Horizon can't sustain it — the endpoint
-  stalls, `hid` drops the device, and it vanishes. This is a limitation of the
-  closed-source Switch USB stack that a memory patch to `usb` cannot fix.
+- **Only `usb` is paused.** Process IDs are mapped to program IDs through
+  `pm:info`; the patcher debug-attaches only to Nintendo's `usb` process. The
+  previous code attached to processes one-by-one and could briefly pause `hid`,
+  which owns and drives the adapter.
+- **No competing USB client.** The resident module does not initialize `usb:hs`,
+  query the adapter, register hot-plug filters, or acquire its interface. Native
+  `hid` remains its only owner.
+- **The timing change is narrower.** The first patch clamped every slower
+  periodic endpoint on the system. The new patch substitutes the target only
+  when the original interval is 8 ms. That still is not a true VID/PID check,
+  but it leaves endpoints at every other interval untouched.
+- **Disabled now means stock.** Selecting 125 Hz or disabling the feature writes
+  the exact original 32 code bytes back. The old “125 Hz” setting left a
+  global 125 Hz clamp installed.
+- **The adapter and encoding remain plausible.** The same adapter runs at
+  1000 Hz on Linux, and full-speed xHCI interval 3 legally represents 1 ms.
 - **Even if a rate had worked, we couldn't have proven it helped.** Because `hid`
   exclusively owns the adapter, nothing in userspace can time the real transfers,
   so the actual poll rate (and any jitter improvement) is unmeasurable on-console.
@@ -47,10 +49,10 @@ The interesting part is *where* it fails, because it isn't where you'd guess.
   cadence dominates input latency anyway. See
   [docs/does-it-help.md](docs/does-it-help.md).
 
-Milder rates (500 / 250 Hz) were not exhaustively tested: each attempt risks
-wedging the USB stack (a full reboot to recover), and any "working" result would
-still be unmeasurable. The honest conclusion is that this is not deliverable as a
-trustworthy improvement on Switch.
+The earlier failure does not prove which of the removed interactions was
+responsible, and it is still possible that Horizon simply cannot sustain the
+higher rate. Treat 500 / 250 / 1000 Hz as hardware experiments, not verified
+features.
 
 ## What it was supposed to do (for context)
 
@@ -60,13 +62,11 @@ adapters sell. It was never going to make your controller feel dramatically
 faster. [docs/does-it-help.md](docs/does-it-help.md) has the full reasoning.
 
 ---
----
 
 ## For contributors and the technically curious
 
-The code is a working, self-contained example of **runtime-patching a Horizon
-system module** and of the surrounding firmware-RE workflow. That part is real and
-reusable even though the overclock is a dead end.
+The code is a self-contained example of **runtime-patching a Horizon system
+module** and of the surrounding firmware-RE workflow.
 
 ### How it works
 
@@ -74,16 +74,14 @@ The `hid` system module exclusively claims the GameCube adapter (its device tabl
 lists `057e:0337`), and a separate `usb` module programs the USB controller's
 polling interval. So the only lever is to patch `usb` **in memory at runtime**:
 
-1. enumerate process IDs with `svcGetProcessList` (kernel-sourced, always valid),
-   attach to each with `svcDebugActiveProcess`, and identify `usb` by the program
-   ID in its debug event — deliberately **not** via `pm:dmnt`, whose per-firmware
-   command IDs proved unreliable (see the commit history for the two failure modes
-   that drove this),
-2. scan `usb`'s code for the exact spot that writes the endpoint's polling
+1. enumerate kernel process IDs and use `pm:info` to identify `usb` without
+   pausing any candidate process,
+2. debug-attach only to `usb`,
+3. scan `usb`'s code for the exact spot that writes the endpoint's polling
    interval,
-3. verify the bytes, write a clamp of `min(interval, target)` — which can only
-   ever make a device poll *faster*, never slower — and read it back,
-4. detach.
+4. verify the bytes, change stock 8 ms intervals to the selected target (or
+   restore the original instructions when disabled), and read the bytes back,
+5. detach immediately.
 
 The full reverse-engineering writeup — how the site was found, why it's the right
 one, and the on-hardware result — is in [docs/patches.md](docs/patches.md).

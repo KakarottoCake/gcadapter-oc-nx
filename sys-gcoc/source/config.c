@@ -8,9 +8,9 @@
 #include "gcoc_patch.h"
 
 void gcoc_config_defaults(GcocConfig *cfg) {
-    cfg->enabled = true;
-    cfg->rate_hz = 1000;      // the right target on Switch (see docs/does-it-help.md)
-    cfg->apply_on_boot = true;
+    cfg->enabled = false;
+    cfg->rate_hz = 500;       // safer first hardware test; opt-in only
+    cfg->apply_on_boot = false;
     cfg->logging = false;
 }
 
@@ -78,8 +78,8 @@ bool gcoc_config_save(const GcocConfig *cfg) {
         "; gcadapter-oc-nx configuration\n"
         "; rate is the USB polling rate in Hz for the GameCube adapter.\n"
         ";   1000 | 500 | 250 | 125   (only these; see docs/patches.md for why)\n"
-        "; On Switch the benefit is reduced input JITTER, not lower average lag\n"
-        "; - see docs/does-it-help.md. 1000 is the recommended value.\n"
+        "; On Switch the possible benefit is reduced input JITTER, not lower average lag.\n"
+        "; This is experimental. Start at 500 Hz; see README.md before enabling.\n"
         "\n"
         "[general]\n"
         "enabled=%d\n"
